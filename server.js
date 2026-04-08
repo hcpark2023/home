@@ -215,6 +215,51 @@ app.put('/api/admin/files/:id', adminAuth, (req, res) => {
   res.json({ success: true, file });
 });
 
+// ── Program download ────────────────────────────────────────
+
+// GET /download-app - download the entire program as a ZIP
+app.get('/download-app', (req, res) => {
+  res.setHeader('Content-Disposition', 'attachment; filename="file-download-board.zip"');
+  res.setHeader('Content-Type', 'application/zip');
+
+  const archive = archiver('zip', { zlib: { level: 6 } });
+  archive.on('error', err => { if (!res.headersSent) res.status(500).end(); });
+  archive.pipe(res);
+
+  const root = __dirname;
+
+  // Source files
+  archive.file(path.join(root, 'server.js'), { name: 'server.js' });
+  archive.file(path.join(root, 'package.json'), { name: 'package.json' });
+
+  // Public folder
+  archive.directory(path.join(root, 'public'), 'public');
+
+  // Empty data/uploads placeholder
+  archive.append('[]', { name: 'data/files.json' });
+  archive.append('', { name: 'uploads/.gitkeep' });
+
+  // Windows start script
+  archive.append(
+    '@echo off\r\necho 파일 다운로드 게시판 설치 및 시작\r\nwhere node >nul 2>&1 || (echo Node.js가 설치되어 있지 않습니다. https://nodejs.org 에서 설치하세요. & pause & exit)\r\nnpm install\r\necho.\r\necho 서버 시작: http://localhost:3000\r\necho 관리자:   http://localhost:3000/admin.html  (비밀번호: admin1234)\r\necho.\r\nnode server.js\r\npause\r\n',
+    { name: 'start.bat' }
+  );
+
+  // Mac/Linux start script
+  archive.append(
+    '#!/bin/bash\necho "파일 다운로드 게시판 설치 및 시작"\ncommand -v node >/dev/null 2>&1 || { echo "Node.js가 설치되어 있지 않습니다. https://nodejs.org 에서 설치하세요."; exit 1; }\nnpm install\necho ""\necho "서버 시작: http://localhost:3000"\necho "관리자:   http://localhost:3000/admin.html  (비밀번호: admin1234)"\necho ""\nnode server.js\n',
+    { name: 'start.sh' }
+  );
+
+  // README
+  archive.append(
+    '# 파일 다운로드 게시판\n\n## 실행 방법\n\n### Windows\n`start.bat` 더블클릭\n\n### Mac / Linux\n```bash\nchmod +x start.sh\n./start.sh\n```\n\n### 수동 실행\n```bash\nnpm install\nnode server.js\n```\n\n## 접속\n- 게시판: http://localhost:3000\n- 관리자: http://localhost:3000/admin.html\n- 기본 관리자 비밀번호: `admin1234`\n- 비밀번호 변경: 환경변수 `ADMIN_PASSWORD` 설정\n\n## 요구사항\n- Node.js 16 이상 (https://nodejs.org)\n',
+    { name: 'README.md' }
+  );
+
+  archive.finalize();
+});
+
 // ── Start server ────────────────────────────────────────────
 app.listen(PORT, () => {
   console.log(`\n파일 다운로드 게시판 서버 시작`);
