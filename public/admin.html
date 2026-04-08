@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>관리자 - 파일 다운로드 게시판</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- 로그인 화면 -->
+  <div id="loginScreen" class="login-screen">
+    <div class="login-box">
+      <h2>🔒 관리자 로그인</h2>
+      <p class="login-sub">파일 관리 페이지입니다.</p>
+      <div class="form-group">
+        <input type="password" id="pwInput" class="form-input" placeholder="비밀번호를 입력하세요"
+               onkeydown="if(event.key==='Enter') doLogin()">
+      </div>
+      <button class="btn btn-primary btn-full" onclick="doLogin()">로그인</button>
+      <p id="loginError" class="error-msg" style="display:none;">비밀번호가 틀렸습니다.</p>
+      <a href="/" class="back-link">← 게시판으로 돌아가기</a>
+    </div>
+  </div>
+
+  <!-- 관리자 화면 -->
+  <div id="adminScreen" style="display:none;">
+    <div class="container">
+      <header class="site-header">
+        <div class="header-inner">
+          <h1 class="site-title">⚙ 파일 관리자</h1>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <a href="/" class="btn btn-outline btn-sm">게시판 보기</a>
+            <button class="btn btn-ghost btn-sm" onclick="doLogout()">로그아웃</button>
+          </div>
+        </div>
+      </header>
+
+      <main>
+        <!-- 파일 업로드 -->
+        <section class="card upload-card">
+          <h2 class="section-title">파일 등록</h2>
+          <div class="upload-zone" id="uploadZone">
+            <div class="upload-zone-inner" id="dropArea">
+              <div class="upload-icon">📂</div>
+              <p>파일을 드래그하거나 클릭하여 선택하세요</p>
+              <p class="upload-sub">최대 500MB · 복수 선택 가능</p>
+              <input type="file" id="fileInput" multiple style="display:none" onchange="onFileSelect(this)">
+              <button class="btn btn-outline" onclick="document.getElementById('fileInput').click()">파일 선택</button>
+            </div>
+          </div>
+
+          <!-- 선택된 파일 목록 -->
+          <div id="pendingList" style="display:none;">
+            <div class="pending-header">
+              <h3>선택된 파일 <span id="pendingCount"></span></h3>
+            </div>
+            <div id="pendingItems"></div>
+            <div class="upload-meta">
+              <div class="form-row">
+                <label class="form-label">카테고리</label>
+                <input type="text" id="uploadCategory" class="form-input" placeholder="예: 자료, 매뉴얼, 이미지..." value="일반">
+              </div>
+              <div class="form-row">
+                <label class="form-label">설명</label>
+                <input type="text" id="uploadDesc" class="form-input" placeholder="파일에 대한 설명 (선택)">
+              </div>
+            </div>
+            <div class="upload-actions">
+              <button class="btn btn-primary" onclick="doUpload()" id="uploadBtn">⬆ 업로드</button>
+              <button class="btn btn-ghost" onclick="clearPending()">취소</button>
+            </div>
+            <div id="uploadProgress" style="display:none;">
+              <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+              <p id="progressText">업로드 중...</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- 파일 목록 -->
+        <section class="card">
+          <div class="section-header">
+            <h2 class="section-title">등록된 파일</h2>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <input type="text" id="adminSearch" class="search-input search-sm" placeholder="파일명 검색...">
+              <button class="btn btn-danger btn-sm" id="bulkDeleteBtn" style="display:none;" onclick="bulkDelete()">
+                선택 삭제
+              </button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="file-table" id="adminTable">
+              <thead>
+                <tr>
+                  <th class="col-check">
+                    <input type="checkbox" id="adminCheckAll" onchange="adminToggleAll(this)">
+                  </th>
+                  <th class="col-num">번호</th>
+                  <th class="col-name">파일명</th>
+                  <th class="col-category">카테고리</th>
+                  <th class="col-size">크기</th>
+                  <th class="col-date">등록일</th>
+                  <th class="col-count">다운로드</th>
+                  <th class="col-action">관리</th>
+                </tr>
+              </thead>
+              <tbody id="adminFileList">
+                <tr><td colspan="8" class="empty-msg">불러오는 중...</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="stats-bar" id="adminStats"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- 수정 모달 -->
+  <div class="modal-bg" id="editModal" style="display:none;" onclick="closeModal(event)">
+    <div class="modal-box">
+      <h3>파일 정보 수정</h3>
+      <input type="hidden" id="editId">
+      <div class="form-row">
+        <label class="form-label">카테고리</label>
+        <input type="text" id="editCategory" class="form-input">
+      </div>
+      <div class="form-row">
+        <label class="form-label">설명</label>
+        <input type="text" id="editDesc" class="form-input">
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-primary" onclick="saveEdit()">저장</button>
+        <button class="btn btn-ghost" onclick="document.getElementById('editModal').style.display='none'">취소</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let adminToken = '';
+    let adminFiles = [];
+    let adminSelected = new Set();
+    let pendingFiles = [];
+
+    // ── Login ─────────────────────────────────────────────
+    async function doLogin() {
+      const pw = document.getElementById('pwInput').value;
+      try {
+        const res = await fetch('/api/admin/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: pw })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          adminToken = data.token;
+          document.getElementById('loginScreen').style.display = 'none';
+          document.getElementById('adminScreen').style.display = 'block';
+          loadAdminFiles();
+          initDropZone();
+        } else {
+          document.getElementById('loginError').style.display = 'block';
+        }
+      } catch {
+        alert('서버 연결에 실패했습니다.');
+      }
+    }
+
+    function doLogout() {
+      adminToken = '';
+      document.getElementById('adminScreen').style.display = 'none';
+      document.getElementById('loginScreen').style.display = 'flex';
+      document.getElementById('pwInput').value = '';
+    }
+
+    // ── Drag & Drop ───────────────────────────────────────
+    function initDropZone() {
+      const drop = document.getElementById('dropArea');
+      drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('drag-over'); });
+      drop.addEventListener('dragleave', () => drop.classList.remove('drag-over'));
+      drop.addEventListener('drop', e => {
+        e.preventDefault();
+        drop.classList.remove('drag-over');
+        addPendingFiles([...e.dataTransfer.files]);
+      });
+    }
+
+    function onFileSelect(input) {
+      addPendingFiles([...input.files]);
+      input.value = '';
+    }
+
+    function addPendingFiles(files) {
+      files.forEach(f => {
+        if (!pendingFiles.find(p => p.name === f.name && p.size === f.size)) {
+          pendingFiles.push(f);
+        }
+      });
+      renderPending();
+    }
+
+    function renderPending() {
+      if (!pendingFiles.length) { clearPending(); return; }
+      document.getElementById('pendingList').style.display = 'block';
+      document.getElementById('pendingCount'). textContent = `(${pendingFiles.length}개)`;
+      document.getElementById('pendingItems').innerHTML = pendingFiles.map((f, i) => `
+        <div class="pending-item">
+          <span class="file-icon">${getIcon(getExt(f.name))}</span>
+          <span class="pending-name">${escHtml(f.name)}</span>
+          <span class="pending-size">${formatBytes(f.size)}</span>
+          <button class="btn-icon" onclick="removePending(${i})">✕</button>
+        </div>`).join('');
+    }
+
+    function removePending(i) {
+      pendingFiles.splice(i, 1);
+      renderPending();
+    }
+
+    function clearPending() {
+      pendingFiles = [];
+      document.getElementById('pendingList').style.display = 'none';
+      document.getElementById('pendingItems').innerHTML = '';
+    }
+
+    // ── Upload ────────────────────────────────────────────
+    async function doUpload() {
+      if (!pendingFiles.length) return;
+      const btn = document.getElementById('uploadBtn');
+      const prog = document.getElementById('uploadProgress');
+      const fill = document.getElementById('progressFill');
+      const text = document.getElementById('progressText');
+
+      btn.disabled = true;
+      prog.style.display = 'block';
+
+      const formData = new FormData();
+      pendingFiles.forEach(f => formData.append('files', f));
+      formData.append('category', document.getElementById('uploadCategory').value || '일반');
+      formData.append('description', document.getElementById('uploadDesc').value || '');
+
+      try {
+        await new Promise((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', '/api/admin/upload');
+          xhr.setRequestHeader('x-admin-token', adminToken);
+          xhr.upload.onprogress = e => {
+            if (e.lengthComputable) {
+              const pct = Math.round(e.loaded / e.total * 100);
+              fill.style.width = pct + '%';
+              text.textContent = `업로드 중... ${pct}%`;
+            }
+          };
+          xhr.onload = () => xhr.status === 200 ? resolve(JSON.parse(xhr.responseText)) : reject(xhr.responseText);
+          xhr.onerror = reject;
+          xhr.send(formData);
+        });
+
+        text.textContent = '업로드 완료!';
+        fill.style.width = '100%';
+        setTimeout(() => {
+          prog.style.display = 'none';
+          fill.style.width = '0';
+          btn.disabled = false;
+          clearPending();
+          loadAdminFiles();
+        }, 800);
+      } catch {
+        text.textContent = '업로드 실패. 다시 시도해주세요.';
+        btn.disabled = false;
+      }
+    }
+
+    // ── File list ─────────────────────────────────────────
+    async function loadAdminFiles() {
+      try {
+        const res = await fetch('/api/files');
+        adminFiles = await res.json();
+        renderAdminTable();
+      } catch {
+        document.getElementById('adminFileList').innerHTML =
+          '<tr><td colspan="8" class="empty-msg">불러오기 실패</td></tr>';
+      }
+    }
+
+    function getAdminFiltered() {
+      const q = (document.getElementById('adminSearch')?.value || '').trim().toLowerCase();
+      return adminFiles.filter(f => !q || f.originalName.toLowerCase().includes(q));
+    }
+
+    function renderAdminTable() {
+      const files = getAdminFiltered();
+      const tbody = document.getElementById('adminFileList');
+      const stats = document.getElementById('adminStats');
+
+      if (!files.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="empty-msg">등록된 파일이 없습니다.</td></tr>';
+        stats.textContent = '';
+        return;
+      }
+
+      tbody.innerHTML = files.map((f, i) => {
+        const checked = adminSelected.has(f.id) ? 'checked' : '';
+        const date = new Date(f.uploadedAt).toLocaleDateString('ko-KR');
+        const ext = getExt(f.originalName);
+        return `
+          <tr class="${checked ? 'selected' : ''}">
+            <td class="col-check">
+              <input type="checkbox" value="${f.id}" ${checked}
+                     onchange="adminOnCheck(this, '${f.id}')">
+            </td>
+            <td class="col-num">${files.length - i}</td>
+            <td class="col-name">
+              <div class="file-name-wrap">
+                <span class="file-icon">${getIcon(ext)}</span>
+                <div>
+                  <span class="file-name-text">${escHtml(f.originalName)}</span>
+                  ${f.description ? `<p class="file-desc">${escHtml(f.description)}</p>` : ''}
+                </div>
+              </div>
+            </td>
+            <td class="col-category"><span class="badge">${escHtml(f.category || '일반')}</span></td>
+            <td class="col-size">${f.sizeFormatted}</td>
+            <td class="col-date">${date}</td>
+            <td class="col-count">${f.downloadCount || 0}회</td>
+            <td class="col-action">
+              <div style="display:flex;gap:4px;">
+                <button class="btn btn-outline btn-sm" onclick="openEdit('${f.id}')">수정</button>
+                <button class="btn btn-danger btn-sm" onclick="deleteOne('${f.id}')">삭제</button>
+              </div>
+            </td>
+          </tr>`;
+      }).join('');
+
+      const totalSize = files.reduce((s, f) => s + f.size, 0);
+      stats.textContent = `총 ${files.length}개 파일 · ${formatBytes(totalSize)}`;
+      updateBulkDeleteBtn();
+    }
+
+    function adminOnCheck(cb, id) {
+      if (cb.checked) adminSelected.add(id);
+      else adminSelected.delete(id);
+      cb.closest('tr').classList.toggle('selected', cb.checked);
+      updateBulkDeleteBtn();
+    }
+
+    function adminToggleAll(master) {
+      const visible = getAdminFiltered();
+      visible.forEach(f => {
+        if (master.checked) adminSelected.add(f.id);
+        else adminSelected.delete(f.id);
+      });
+      renderAdminTable();
+    }
+
+    function updateBulkDeleteBtn() {
+      document.getElementById('bulkDeleteBtn').style.display = adminSelected.size ? 'inline-flex' : 'none';
+    }
+
+    // ── Delete ────────────────────────────────────────────
+    async function deleteOne(id) {
+      if (!confirm('이 파일을 삭제하시겠습니까?')) return;
+      try {
+        const res = await fetch(`/api/admin/files/${id}`, {
+          method: 'DELETE',
+          headers: { 'x-admin-token': adminToken }
+        });
+        if (res.ok) { adminSelected.delete(id); loadAdminFiles(); }
+        else alert('삭제 실패');
+      } catch { alert('삭제 중 오류'); }
+    }
+
+    async function bulkDelete() {
+      if (!adminSelected.size) return;
+      if (!confirm(`선택한 ${adminSelected.size}개 파일을 삭제하시겠습니까?`)) return;
+      try {
+        const res = await fetch('/api/admin/files/delete-bulk', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-admin-token': adminToken },
+          body: JSON.stringify({ ids: [...adminSelected] })
+        });
+        if (res.ok) { adminSelected.clear(); loadAdminFiles(); }
+        else alert('삭제 실패');
+      } catch { alert('삭제 중 오류'); }
+    }
+
+    // ── Edit modal ────────────────────────────────────────
+    function openEdit(id) {
+      const f = adminFiles.find(f => f.id === id);
+      if (!f) return;
+      document.getElementById('editId').value = id;
+      document.getElementById('editCategory').value = f.category || '';
+      document.getElementById('editDesc').value = f.description || '';
+      document.getElementById('editModal').style.display = 'flex';
+    }
+
+    function closeModal(e) {
+      if (e.target === document.getElementById('editModal'))
+        document.getElementById('editModal').style.display = 'none';
+    }
+
+    async function saveEdit() {
+      const id = document.getElementById('editId').value;
+      const category = document.getElementById('editCategory').value;
+      const description = document.getElementById('editDesc').value;
+      try {
+        const res = await fetch(`/api/admin/files/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'x-admin-token': adminToken },
+          body: JSON.stringify({ category, description })
+        });
+        if (res.ok) {
+          document.getElementById('editModal').style.display = 'none';
+          loadAdminFiles();
+        } else alert('수정 실패');
+      } catch { alert('수정 중 오류'); }
+    }
+
+    // ── Utils ─────────────────────────────────────────────
+    function getExt(name) { return (name.split('.').pop() || '').toLowerCase(); }
+
+    function getIcon(ext) {
+      const map = {
+        pdf: '📄', doc: '📝', docx: '📝', xls: '📊', xlsx: '📊',
+        ppt: '📋', pptx: '📋', zip: '🗜', rar: '🗜', '7z': '🗜',
+        jpg: '🖼', jpeg: '🖼', png: '🖼', gif: '🖼', webp: '🖼',
+        mp4: '🎬', avi: '🎬', mov: '🎬', mkv: '🎬',
+        mp3: '🎵', wav: '🎵', flac: '🎵',
+        txt: '📃', csv: '📊', json: '📃', xml: '📃',
+        exe: '⚙', dmg: '⚙', apk: '📱'
+      };
+      return map[ext] || '📁';
+    }
+
+    function formatBytes(bytes) {
+      if (bytes === 0) return '0 B';
+      const k = 1024, s = ['B', 'KB', 'MB', 'GB'];
+      const i = Math.floor(Math.log(bytes) / Math.log(k));
+      return (bytes / Math.pow(k, i)).toFixed(1) + ' ' + s[i];
+    }
+
+    function escHtml(s) {
+      return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    document.getElementById('adminSearch')?.addEventListener('input', renderAdminTable);
+  </script>
+</body>
+</html>

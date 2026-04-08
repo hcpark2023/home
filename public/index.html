@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>파일 다운로드 게시판</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="container">
+    <header class="site-header">
+      <div class="header-inner">
+        <h1 class="site-title">📁 파일 다운로드 게시판</h1>
+        <div style="display:flex;gap:8px;">
+          <a href="/download-app" class="btn btn-outline btn-sm" title="프로그램 ZIP 다운로드">⬇ 프로그램 다운로드</a>
+          <a href="admin.html" class="btn btn-outline btn-sm">관리자</a>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <!-- 검색 & 필터 -->
+      <div class="toolbar">
+        <div class="search-wrap">
+          <input type="text" id="searchInput" class="search-input" placeholder="파일명 검색...">
+        </div>
+        <div class="filter-wrap">
+          <select id="categoryFilter" class="select-input">
+            <option value="">전체 카테고리</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- 일괄 다운로드 바 -->
+      <div class="bulk-bar" id="bulkBar" style="display:none;">
+        <span id="selectedCount">0개 선택됨</span>
+        <button class="btn btn-primary" onclick="downloadSelected()">
+          ⬇ 선택 파일 다운로드
+        </button>
+        <button class="btn btn-ghost btn-sm" onclick="clearSelection()">선택 해제</button>
+      </div>
+
+      <!-- 파일 목록 테이블 -->
+      <div class="table-wrap">
+        <table class="file-table" id="fileTable">
+          <thead>
+            <tr>
+              <th class="col-check">
+                <input type="checkbox" id="checkAll" onchange="toggleAll(this)">
+              </th>
+              <th class="col-num">번호</th>
+              <th class="col-name">파일명</th>
+              <th class="col-category">카테고리</th>
+              <th class="col-size">크기</th>
+              <th class="col-date">등록일</th>
+              <th class="col-count">다운로드</th>
+              <th class="col-action">다운로드</th>
+            </tr>
+          </thead>
+          <tbody id="fileList">
+            <tr id="loadingRow">
+              <td colspan="8" class="empty-msg">불러오는 중...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- 통계 -->
+      <div class="stats-bar" id="statsBar"></div>
+    </main>
+  </div>
+
+  <!-- 다운로드 진행 오버레이 -->
+  <div class="overlay" id="downloadOverlay" style="display:none;">
+    <div class="overlay-box">
+      <div class="spinner"></div>
+      <p>다운로드 준비 중...</p>
+    </div>
+  </div>
+
+  <script>
+    let allFiles = [];
+    let selectedIds = new Set();
+
+    async function loadFiles() {
+      try {
+        const res = await fetch('/api/files');
+        allFiles = await res.json();
+        populateCategories();
+        renderTable();
+      } catch (e) {
+        document.getElementById('fileList').innerHTML =
+          '<tr><td colspan="8" class="empty-msg">파일 목록을 불러올 수 없습니다.</td></tr>';
+      }
+    }
+
+    function populateCategories() {
+      const cats = [...new Set(allFiles.map(f => f.category).filter(Boolean))].sort();
+      const sel = document.getElementById('categoryFilter');
+      const cur = sel.value;
+      sel.innerHTML = '<option value="">전체 카테고리</option>';
+      cats.forEach(c => {
+        const opt = document.createElement('option');
+        opt.value = c;
+        opt.textContent = c;
+        if (c === cur) opt.selected = true;
+        sel.appendChild(opt);
+      });
+    }
+
+    function getFiltered() {
+      const query = document.getElementById('searchInput').value.trim().toLowerCase();
+      const category = document.getElementById('categoryFilter').value;
+      return allFiles.filter(f => {
+        const matchQ = !query || f.originalName.toLowerCase().includes(query) ||
+                       (f.description || '').toLowerCase().includes(query);
+        const matchC = !category || f.category === category;
+        return matchQ && matchC;
+      });
+    }
+
+    function renderTable() {
+      const files = getFiltered();
+      const tbody = document.getElementById('fileList');
+      const stats = document.getElementById('statsBar');
+
+      if (!files.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="empty-msg">등록된 파일이 없습니다.</td></tr>';
+        stats.textContent = '';
+        return;
+      }
+
+      tbody.innerHTML = files.map((f, i) => {
+        const checked = selectedIds.has(f.id) ? 'checked' : '';
+        const date = new Date(f.uploadedAt).toLocaleDateString('ko-KR');
+        const ext = getExt(f.originalName);
+        return `
+          <tr class="file-row ${checked ? 'selected' : ''}" data-id="${f.id}">
+            <td class="col-check">
+              <input type="checkbox" class="file-check" value="${f.id}" ${checked}
+                     onchange="onCheckChange(this, '${f.id}')">
+            </td>
+            <td class="col-num">${files.length - i}</td>
+            <td class="col-name">
+              <div class="file-name-wrap">
+                <span class="file-icon">${getIcon(ext)}</span>
+                <div>
+                  <a class="file-link" href="#" onclick="downloadOne('${f.id}', event)">${escHtml(f.originalName)}</a>
+                  ${f.description ? `<p class="file-desc">${escHtml(f.description)}</p>` : ''}
+                </div>
+              </div>
+            </td>
+            <td class="col-category"><span class="badge">${escHtml(f.category || '일반')}</span></td>
+            <td class="col-size">${f.sizeFormatted}</td>
+            <td class="col-date">${date}</td>
+            <td class="col-count">${f.downloadCount || 0}회</td>
+            <td class="col-action">
+              <button class="btn btn-primary btn-sm" onclick="downloadOne('${f.id}', event)">⬇</button>
+            </td>
+          </tr>`;
+      }).join('');
+
+      const totalSize = files.reduce((s, f) => s + f.size, 0);
+      stats.textContent = `총 ${files.length}개 파일 · ${formatBytes(totalSize)}`;
+
+      updateBulkBar();
+    }
+
+    function onCheckChange(cb, id) {
+      if (cb.checked) {
+        selectedIds.add(id);
+        cb.closest('tr').classList.add('selected');
+      } else {
+        selectedIds.delete(id);
+        cb.closest('tr').classList.remove('selected');
+      }
+      updateBulkBar();
+      syncCheckAll();
+    }
+
+    function toggleAll(masterCb) {
+      const visible = getFiltered();
+      visible.forEach(f => {
+        if (masterCb.checked) selectedIds.add(f.id);
+        else selectedIds.delete(f.id);
+      });
+      renderTable();
+    }
+
+    function syncCheckAll() {
+      const visible = getFiltered();
+      const allChecked = visible.length > 0 && visible.every(f => selectedIds.has(f.id));
+      document.getElementById('checkAll').checked = allChecked;
+    }
+
+    function clearSelection() {
+      selectedIds.clear();
+      renderTable();
+    }
+
+    function updateBulkBar() {
+      const bar = document.getElementById('bulkBar');
+      const cnt = document.getElementById('selectedCount');
+      if (selectedIds.size > 0) {
+        bar.style.display = 'flex';
+        cnt.textContent = `${selectedIds.size}개 선택됨`;
+      } else {
+        bar.style.display = 'none';
+      }
+    }
+
+    async function downloadOne(id, e) {
+      if (e) e.preventDefault();
+      showOverlay();
+      try {
+        const a = document.createElement('a');
+        a.href = `/api/download/${id}`;
+        a.click();
+      } finally {
+        setTimeout(hideOverlay, 1000);
+      }
+    }
+
+    async function downloadSelected() {
+      if (!selectedIds.size) return;
+      showOverlay();
+      try {
+        const ids = [...selectedIds];
+        if (ids.length === 1) {
+          const a = document.createElement('a');
+          a.href = `/api/download/${ids[0]}`;
+          a.click();
+          setTimeout(hideOverlay, 1000);
+        } else {
+          const res = await fetch('/api/download/bulk', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ids })
+          });
+          if (!res.ok) { hideOverlay(); alert('다운로드 실패'); return; }
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'download.zip';
+          a.click();
+          URL.revokeObjectURL(url);
+          hideOverlay();
+          // Refresh counts
+          loadFiles();
+        }
+      } catch {
+        hideOverlay();
+        alert('다운로드 중 오류가 발생했습니다.');
+      }
+    }
+
+    function showOverlay() { document.getElementById('downloadOverlay').style.display = 'flex'; }
+    function hideOverlay() { document.getElementById('downloadOverlay').style.display = 'none'; }
+
+    function getExt(name) {
+      return (name.split('.').pop() || '').toLowerCase();
+    }
+
+    function getIcon(ext) {
+      const map = {
+        pdf: '📄', doc: '📝', docx: '📝', xls: '📊', xlsx: '📊',
+        ppt: '📋', pptx: '📋', zip: '🗜', rar: '🗜', '7z': '🗜',
+        jpg: '🖼', jpeg: '🖼', png: '🖼', gif: '🖼', webp: '🖼',
+        mp4: '🎬', avi: '🎬', mov: '🎬', mkv: '🎬',
+        mp3: '🎵', wav: '🎵', flac: '🎵',
+        txt: '📃', csv: '📊', json: '📃', xml: '📃',
+        exe: '⚙', dmg: '⚙', apk: '📱'
+      };
+      return map[ext] || '📁';
+    }
+
+    function formatBytes(bytes) {
+      if (bytes === 0) return '0 B';
+      const k = 1024, s = ['B', 'KB', 'MB', 'GB'];
+      const i = Math.floor(Math.log(bytes) / Math.log(k));
+      return (bytes / Math.pow(k, i)).toFixed(1) + ' ' + s[i];
+    }
+
+    function escHtml(s) {
+      return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    // Event listeners
+    document.getElementById('searchInput').addEventListener('input', () => { renderTable(); syncCheckAll(); });
+    document.getElementById('categoryFilter').addEventListener('change', () => { renderTable(); syncCheckAll(); });
+
+    loadFiles();
+  </script>
+</body>
+</html>
